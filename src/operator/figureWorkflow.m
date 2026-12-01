@@ -4,15 +4,16 @@ function figureWorkflow()
 % Contact: dulian.zeqiraj@fgjm.edu.al
 %
 % Figure 1 of the article: the workflow, from the resolved single-block
-% imbibition to the field-scale reserves distribution. Each stage names the
-% scripts of this package that produce it and the section that reports it,
-% so the figure doubles as a map of the released code.
+% imbibition to the recovery distribution. Each stage names the scripts of
+% this package that produce it and the section that reports it, so the figure
+% doubles as a map of the released code.
 %
-% The only iterated stage is the fixed-stress split, which alternates flow
-% and mechanics within each time step. The field runs are made at a fixed
-% effective stress, which is an input to them, so no other loop is drawn.
+% The stages drawn in orange are coupled to the mechanics by the fixed-stress
+% split, which alternates flow and mechanics within each time step. All other
+% sector runs are made at a prescribed effective stress, which is an input to
+% them.
 %
-% Drawn at the printed width, 6.5 by 5.4 inches, Arial 8 for the stage
+% Drawn at the printed width, 6.5 by 6.0 inches, Arial 8 for the stage
 % titles and Arial 7 for the detail, 600 dpi, as the other figures.
 
 pkgRoot = fileparts(fileparts(fileparts(mfilename('fullpath'))));
@@ -25,57 +26,63 @@ cFill  = [239 243 250]/255;
 cFill2 = [252 244 235]/255;
 cGrey  = [0.35 0.35 0.35];
 
-W = 6.5; H = 5.4;
+W = 6.5; H = 6.0;
 f = figure('visible','off','units','inches','position',[0 0 W H], ...
            'color','w','PaperPositionMode','auto');
 ax = axes('Position',[0 0 1 1]); hold(ax,'on');
 set(ax,'xlim',[0 1],'ylim',[0 1],'visible','off');
 
 % ------------------------------------------------------------- the stages
-ttl = {'Resolved single-block imbibition'
-       'Transfer closures fitted to that curve'
-       'Stress dependence of the operator'
-       'Fixed-stress poroelastic coupling'
-       'Field-scale black-oil deployment'
-       'Validation against resolved references'
-       'Reserves distribution and its prior'};
+ttl = {'Resolved imbibition of one block, to capillary equilibrium'
+       'Three closures calibrated on that curve'
+       'Validation on resolved cases not used in the calibration'
+       'Conservative implicit transfer in two solvers'
+       'Numerical verification'
+       'Sectors at a prescribed effective stress'
+       'Sector coupled to the mechanics by the fixed-stress split'
+       'Recovery distribution'};
 
-det = {{'fine-grid two-phase capillary drive of one matrix block, R(t)'}
-       {'multirate spectrum by nonnegative least squares, 7 of 30 rates;', ...
-        'nested shells with one parameter; single-rate Kazemi with two'}
-       {'Barton-Bandis closure sets the aperture, the cubic law sets the', ...
-        'fracture permeability, matrix compaction modulates the spectrum'}
-       {'MPSA and MPFA discretization, stabilization \alpha^2/K_{dr} added to both', ...
-        'sides, flow and mechanics alternated within each time step'}
-       {'matrix as multiple interacting continua in MRST at a fixed effective', ...
-        'stress, wells and production curves, cross-checked fully implicitly'}
-       {'discrete-fracture reference scored out of sample by a rolling-', ...
-        'origin split, plus the dual-porosity and nested-shell baselines'}
-       {'315-run campaign over the three inputs (L, S*, \sigma\prime), tensor-train', ...
-        'surrogate, reserves distribution under six spacing priors'}};
+det = {{'one-dimensional two-phase run, uptake normalized by equilibrium,', ...
+        'time in units of the capillary time t_c of the block'}
+       {'multirate spectrum by nonnegative least squares, 15 of 19 rates;', ...
+        'single rate and nested shells, one parameter each'}
+       {'16 rocks and fluids, stress law of the rates, square block, rising', ...
+        'water level, floods along a resolved fracture; two forcings scored'}
+       {'memory states eliminated within the step: sequential solver and', ...
+        'fully implicit dual-porosity model of MRST, no added unknowns'}
+       {'water balance, grid and time-step convergence of both solvers,', ...
+        'compressibility limit, pressure-exchange term, cost'}
+       {'slab and three-dimensional sectors, homogeneous and heterogeneous;', ...
+        'four closures, the kernel in its target and supply forms'}
+       {'linear elasticity by virtual elements, Barton-Bandis closure, checked', ...
+        'against a monolithic solve; each stress effect switched on alone'}
+       {'response surface in two dimensionless groups, 300 direct runs to', ...
+        'check it, seven uncertain inputs, six spacing distributions'}};
 
 scr = {{'run\_imb\_truth.m'}
        {'fit\_operators.m', 'fit\_minc\_shells.m'}
-       {'run\_stress\_transfer.m', 'run\_stress\_axes.m'}
-       {'run\_fixedstress\_poro.m'}
-       {'run\_minc\_field.m', 'mincFieldEval.m', 'run\_field3d.m'}
-       {'run\_dfm\_oos.m', 'run\_minc\_baselines.m'}
-       {'run\_field\_uq3.m', 'ttsvd\_nd.m', 'run\_uq\_priors3.m'}};
+       {'run\_validation\_suite.m', 'score\_forcing.m', 'score\_kazemi.m'}
+       {'mincFieldEval.m', 'MultirateMemory', 'TransferFunction.m'}
+       {'run\_mass\_balance.m', 'run\_seq\_convergence.m', 'run\_fi\_slab.m'}
+       {'run\_slab\_cases.m', 'run\_sector3d.m', 'run\_supply\_cases.m'}
+       {'run\_sector\_coupled.m', 'sectorFI.m'}
+       {'run\_uq\_surface.m', 'run\_uq\_analysis.m'}};
 
-sec = {'Section 5.4'
-       'Sections 2.1, 5.6'
-       'Sections 3.2, 3.3'
-       'Section 3.4'
-       'Sections 5.1 to 5.3'
-       'Sections 5.4 to 5.6'
-       'Section 4'};
+sec = {'Section 2.2'
+       'Section 2.2'
+       'Sections 3, 4.1'
+       'Sections 2.3, 2.4'
+       'Section 5'
+       'Sections 6.1 to 6.3'
+       'Sections 4.2, 6.4'
+       'Section 7'};
 
-grp = ones(1,7);                % one colour: the flow is linear, nothing to group
+grp = [1 1 1 1 1 1 2 1];        % orange: coupled to the mechanics
 
 n = numel(ttl);
 bx0 = 0.015; bx1 = 0.620;
 ax0 = 0.650;
-pad = 0.012; gap = 0.0205;
+pad = 0.012; gap = 0.0185;
 bh = (1 - 2*pad - (n-1)*gap)/n;
 
 for i = 1:n

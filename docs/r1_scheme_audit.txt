@@ -1,0 +1,24 @@
+Output of run_mass_balance on the deployment case of the first revision: explicit against implicit transfer update. Startup messages of MATLAB and MRST are omitted.
+
+closure     scheme      recovery  rec(true)   water bal.    clipped sub-steps   time [s]
+multirate   explicit    0.526879   0.527015    3.815e-04          0     27600       16.5
+multirate   implicit    0.527401   0.527401   -1.794e-12          0     37200       22.0
+singlerate  explicit    0.674651   0.674789    1.672e-04          0     27600       14.8
+singlerate  implicit    0.674938   0.674938   -6.225e-13          0     37200       18.1
+shells      explicit    0.671950   0.672088    7.829e-04          0     27600       15.6
+shells      implicit    0.672854   0.672854   -1.033e-12          0     37200       18.3
+
+recovery, implicit minus explicit: multirate +0.00052, single-rate +0.00029, shells +0.00090
+operator gap single-rate minus multirate: explicit 14.7772, implicit 14.7537 points
+shells minus single-rate: explicit -0.2701, implicit -0.2084 points
+breakthrough [d]: [2.201 2.201 2.001 2.001 2.801 2.801]
+
+=== implicit scheme, Courant number ===
+cfl 0.900 multirate   recovery 0.527401  water balance -1.79e-12  sub-steps 37200
+cfl 0.900 singlerate  recovery 0.674938  water balance -6.23e-13  sub-steps 37200
+cfl 0.450 multirate   recovery 0.527399  water balance -5.04e-12  sub-steps 73800
+cfl 0.450 singlerate  recovery 0.674936  water balance -8.07e-12  sub-steps 73800
+cfl 0.225 multirate   recovery 0.527398  water balance -5.77e-12  sub-steps 147600
+cfl 0.225 singlerate  recovery 0.674935  water balance -1.06e-12  sub-steps 147600
+
+Saved: res_mass_balance.mat

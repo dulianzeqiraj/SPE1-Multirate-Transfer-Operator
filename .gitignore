@@ -2,9 +2,6 @@
 MRST-2026a/
 mrst-2026a/
 
-# Generated results (reproduced by run_all; not version-controlled)
-results/*.mat
-
 # MATLAB autosave / temporary files
 *.asv
 *.m~

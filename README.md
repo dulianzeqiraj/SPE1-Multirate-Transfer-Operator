@@ -1,10 +1,10 @@
-# SPE-1 Code Package: A Stress-Dependent Learned Multirate Transfer Operator for Field-Scale Black-Oil Simulation of Naturally Fractured Reservoirs
+# SPE-1 Code Package: A Stress-Dependent Multirate Transfer Operator for Black-Oil Simulation of Naturally Fractured Reservoirs
 
 This package reproduces every number and every figure of the article
-"A stress-dependent learned multirate transfer operator for field-scale
-black-oil simulation of naturally fractured reservoirs" (SPE Journal,
-manuscript SJ-0726-0152, revised version). Every reported quantity is
-computed by an actual run of the scripts below; nothing is hardcoded.
+"A stress-dependent multirate transfer operator for black-oil simulation of
+naturally fractured reservoirs" (SPE Journal, manuscript SJ-0726-0152, second
+revision). Every reported quantity is computed by a run of the scripts below;
+nothing is hardcoded. The stored files in results/ are those of the article.
 
 ## Author
 
@@ -12,17 +12,15 @@ Dulian Zeqiraj
 Department of Energy Resources, Faculty of Geology and Mining,
 Polytechnic University of Tirana, Albania
 Email: dulian.zeqiraj@fgjm.edu.al
-Phone: +355 69 27 72 268
 
 ## Requirements
 
-- MATLAB R2026a (the version the results were produced with).
+- MATLAB R2026b (the version the results were produced with).
 - Statistics and Machine Learning Toolbox, for quantile and corr in
-  run_field_uq3 and run_uq_priors3.
-- Parallel Computing Toolbox is optional: run_field_uq3 uses parfor, which
-  runs serially without it.
+  run_uq_analysis.
 - MRST 2026a (MATLAB Reservoir Simulation Toolbox), free from
-  https://www.sintef.no/projectweb/mrst/ (see Setup).
+  https://www.sintef.no/projectweb/mrst/ (see Setup). Modules used: ad-core,
+  ad-props, ad-blackoil, incomp, dual-porosity, vemmech, ad-mechanics.
 
 ## Setup
 
@@ -40,47 +38,58 @@ From MATLAB, with this package root as the current directory:
     run_all
 
 This runs the pipeline in dependency order and writes results (.mat) to
-results/ and figures (.png, 600 dpi) to figures/. The 315-run field campaign
-of run_field_uq3 takes about 1.8 hours on four parallel workers; the other
-stages are shorter. The Monte Carlo sample and the bootstraps are seeded, so
-the reported numbers are reproduced exactly. Individual stages can be rerun on
-their own in the order run_all prints.
+results/ and figures (.png, 600 dpi) to figures/. It takes several hours.
+The random samples are seeded, so the reported numbers are reproduced
+exactly. Individual stages can be rerun on their own in the order run_all
+prints.
+
+## What the package contains
+
+| Folder | Content |
+|---|---|
+| src/operator | calibration of the kernel (run_imb_truth, fit_operators, fit_minc_shells), the kernel under its two forcings (kernelResponse, kernelSupply), the Kazemi step response (kazemiResponse), the recovery distributions (run_uq_analysis), the workflow figure |
+| src/resolved | resolved one- and two-dimensional block models (imbBlock1D, imbBlock2D), the resolved fracture band (dfmBand), the validation suite and its scoring (run_validation_suite, score_forcing, score_kazemi) |
+| src/mrst | the sequential slab solver (mincFieldEval), the fully implicit transfer class and model (MultirateMemoryTransferFunction, TwoPhaseOilWaterModelDPMemory), the sector driver with geomechanics (sectorFI), and the drivers of every sector study |
+| src/figures | the figure scripts |
+| src/superseded | scripts of the earlier versions of the article that the second revision no longer uses, kept so that statements about those versions can be checked |
+| results | stored results of the second revision |
+| results_r1 | stored results of the first revision that the comparison of compare_tt_interp_r1 reads |
+| docs | stored audit of the transfer update of the first revision |
 
 ## Output-to-article mapping
 
 | Script | Article result |
 |---|---|
-| run_imb_truth, fit_operators | Resolved imbibition and the fitted multirate spectrum (Section 2.1) |
 | figureWorkflow | Fig. 1 |
-| run_stress_transfer, run_stress_axes, figuresStress | Fig. 2, Table 2, Section 3.3 (stress and memory axes, compaction modulus interval) |
-| run_fixedstress_poro(1), run_fixedstress_poro(30), figuresFS | Fig. 3, Section 3.4 (convergence study at 1 MPa, consolidation at 30 MPa) |
-| run_fixedstress | Appendix B (lumped depletion model) |
-| check_product_reduction | Section 4.1 (the response depends on Kni and b0 only through their product) |
-| run_field_uq3, ttsvd_nd, ttEval, run_uq_priors3, figuresUQ3 | Fig. 4, Tables 3 to 5, Section 4 |
-| run_field3d, figuresField3D | Fig. 5, Table 6, Section 5.1 |
-| run_minc_field, run_minc_fine, mincFieldEval, figuresMINC | Fig. 6, Table 7, Section 5.2 |
-| run_ad_memory_validation, run_ad_gap | Table 8, Section 5.3 |
-| run_dfm_reference, run_dfm_oos, figuresDFM | Fig. 7, Section 5.4 (in-sample fits, frozen spectrum, rolling-origin test) |
-| run_dp_baseline | Section 5.5 |
-| fit_minc_shells, run_minc_baselines | Table 1, Section 5.6 (nested-shell baseline, cost) |
+| run_imb_truth, fit_operators, fit_minc_shells, score_kazemi, figuresCalibration | Section 2.2, Table 1, Fig. 2 |
+| run_validation_suite, score_forcing, score_kazemi, figuresValidation | Sections 3 and 4.1, Table 2, Fig. 3 |
+| run_mass_balance, run_fi_slab('balance') | Section 5.1 |
+| run_seq_convergence, run_fi_slab('dt', 'grid', 'comp', 'sigmap'), figuresVerification | Sections 5.2 and 5.3, Fig. 4 |
+| run_slab_cases('timing') | Section 5.4 |
+| run_slab_cases('deploy', 'stress'), run_supply_cases('slab', 'fislab', 'stress'), run_fi_slab('closures'), figuresSlab | Section 6.1, Fig. 5 |
+| run_sector3d, run_supply_cases('sector'), figuresSector3D | Sections 6.2 and 6.3, Fig. 6 |
+| run_sector_coupled, figuresCoupled | Sections 4.2 and 6.4, Fig. 7 |
+| run_uq_surface, run_uq_analysis, figuresUQ | Section 7, Fig. 8 |
+| compare_tt_interp_r1 | Supplementary Material, Table S-9 |
 
-The scripts under src/superseded reproduce the tensor-train construction of the
-submitted version, which the revision replaces; they are kept so that the
-statement in the response to the reviewers about that construction can be
-checked.
+## The two solvers
 
-## The fully implicit transfer class
+mincFieldEval.m is a sequential solver for the slab sector: incompressible
+fracture flow with implicit pressure and explicit upwind saturation, and the
+transfer applied in closed form within each transport sub-step, so that the
+water leaving the fracture equals the water entering the matrix to round-off.
+The explicit update of the first revision is kept as scheme = 'explicit' so
+that the two can be compared (run_mass_balance).
 
-MultirateMemoryTransferFunction.m and TwoPhaseOilWaterModelDPMemory.m
-(src/mrst) integrate the learned multirate operator into MRST's fully
-implicit automatic-differentiation dual-porosity framework: J memory
-states per cell are eliminated from the nonlinear system through the
-closed-form implicit update m_k = (m_k0 + dt*alpha_k*Sw)/(1 + dt*alpha_k),
-so the transfer is implicit in the fracture saturation with no additional
-unknowns. run_ad_memory_validation.m compares the class with the
-sequential MINC solver on an identical field, and run_ad_gap.m decomposes
-the difference between the two into time discretization, compressibility
-and well model.
+MultirateMemoryTransferFunction.m and TwoPhaseOilWaterModelDPMemory.m put the
+same operator into the fully implicit dual-porosity model of MRST. The memory
+states are eliminated from the nonlinear system through their closed-form
+implicit update, so the transfer is implicit in the fracture saturation and
+adds no unknown. The model class also carries the coupling of the pore volumes
+to geomechanics, by a fixed-stress split or monolithically (sectorFI).
+
+Both take the kernel in either of its two forcings: 'target', the convolution
+of a segregated fracture, and 'supply', for a dispersed fracture flow.
 
 ## License
 

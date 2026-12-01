@@ -3,120 +3,81 @@ function fit_minc_shells()
 % Geology and Mining, Polytechnic University of Tirana.
 % Contact: dulian.zeqiraj@fgjm.edu.al
 %
-% CALIBRATING THE NESTED-SHELL MINC AGAINST THE SAME RESOLVED TRUTH.
+% THE NESTED-SHELL MODEL CALIBRATED ON THE SAME RESOLVED UPTAKE.
 %
-% Reviewer 1 asks for a comparison against standard MINC with physically derived
-% shape factors, not only against the single-rate Kazemi closure. For that
-% comparison to mean anything the two closures must be calibrated on the same
-% data: the learned multirate spectrum is fitted to the resolved capillary
-% imbibition of run_imb_truth, so the shell model is fitted to it as well.
+% A slab of half-width L/2 is divided into J shells of equal thickness, with
+% volume fractions 1/J. Shell k exchanges with shell k+1 at the rate g and the
+% fracture sees the first shell across a half cell, at 2g. In the capillary
+% time of the block this leaves one dimensionless rate to fit, which is the
+% matrix capillary diffusivity of a linear diffusion. The fit is by least
+% squares on the same points as the multirate spectrum and the single rate.
 %
-% The shell model has ONE free parameter. A slab block of half-width a is divided
-% into J shells of equal thickness, so the volume fractions are 1/J and the
-% inter-shell conductance is g = D/d^2 with d = a/J, while the fracture sees the
-% first shell across a half cell, 2g. Writing everything in the normalized time
-% of the resolved run leaves a single dimensionless rate to fit, which is the
-% matrix capillary diffusivity in disguise.
-%
-% Reported against the same curve: the single-rate closure with 2 parameters, the
-% learned multirate operator with its nonnegative weights, and the shell model
-% with one. That is the comparison on equal terms, and it prices the extra
-% parameters through an information criterion as well.
+% Needs results/res_imb.mat and results/res_fit.mat. Writes
+% results/res_minc_shells_fit.mat.
 
 pkgRoot = fileparts(fileparts(fileparts(mfilename('fullpath'))));
 cd(pkgRoot); addpath(pkgRoot); addpath(genpath(fullfile(pkgRoot,'src')));
 if ~exist('results','dir'), mkdir('results'); end
 
-S = load('results/res_imb.mat'); res = S.res;
 F = load('results/res_fit.mat'); O = F.O;
-Swi = 0.1;
+tD = O.tD; rho = O.rho; n = numel(rho);
+sst = sum((rho - mean(rho)).^2);
 
-fprintf('=== SHELL MODEL FITTED TO THE RESOLVED IMBIBITION, ONE PARAMETER ===\n');
-fprintf('%6s %4s %12s %12s %14s %12s\n','Lb [m]','J','rate a_s','R2 shells','R2 multirate','R2 single');
+fprintf('%4s %14s %12s %12s\n', 'J', 'rate [1/t_c]', 'R2', 'rms');
 OUT = struct([]); q = 0;
-for b = 1:numel(res)
-  t = res(b).t; R = res(b).R; Rinf = R(end);
-  s = [0; t/t(end)];
-  rho = [0; (R-Swi)/(Rinf-Swi)];
-  for J = [3 7 15]
-    [aS, R2s, fit] = fitShells(s, rho, J);
-    q = q + 1;
-    OUT(q).Lb = res(b).Lb; OUT(q).J = J; OUT(q).aS = aS; OUT(q).R2 = R2s;
-    OUT(q).s = s; OUT(q).rho = rho; OUT(q).fit = fit;
-    fprintf('%6g %4d %12.4f %12.6f %14.6f %12.5f\n', ...
-            res(b).Lb, J, aS, R2s, O.R2multi(b), O.R2single(b));
-  end
+for J = [3 7 15 31]
+  [aS, fit] = fitShells(tD, rho, J);
+  q = q + 1;
+  OUT(q).J = J; OUT(q).aS = aS; OUT(q).fit = fit; %#ok<*AGROW>
+  OUT(q).R2 = 1 - sum((fit - rho).^2)/sst; OUT(q).rms = sqrt(mean((fit - rho).^2));
+  fprintf('%4d %14.4f %12.6f %12.3e\n', J, aS, OUT(q).R2, OUT(q).rms);
 end
+fprintf('multirate, %d weights: R2 %.6f, rms %.3e\n', numel(O.al), O.R2multi, O.rmsMulti);
+fprintf('single rate          : R2 %.6f, rms %.3e\n', O.R2single, O.rmsSingle);
 
-fprintf('\n=== PARAMETER COUNT AND AICc ON THE RESOLVED CURVE (Lb = 5 m, J = 7) ===\n');
-i7 = find([OUT.J]==7 & [OUT.Lb]==5, 1);
-n = numel(OUT(i7).rho);
-rssS = sum((OUT(i7).fit - OUT(i7).rho).^2);
-st = O.store(2);
-rssM = sum((st.rho_m - st.rho).^2);
-rssK = sum((st.rho_s - st.rho).^2);
-kM = nnz(st.c > 1e-6);
-rows = { 'nested shells (physical)', rssS, 1
-         'learned multirate',        rssM, kM
-         'single-rate Kazemi',       rssK, 2 };
-fprintf('%-28s %6s %14s %12s\n','closure','k','RSS','AICc');
-for i = 1:size(rows,1)
-  k = rows{i,3} + 1; rss = rows{i,2};
-  aic = n*log(rss/n) + 2*k;
-  if n-k-1 > 0, aic = aic + 2*k*(k+1)/(n-k-1); end
-  fprintf('%-28s %6d %14.3e %12.2f\n', rows{i,1}, rows{i,3}, rss, aic);
+% the three closures at the dimensionless times a simulator would sample
+tq = [0.01 0.1 1 10 100 1000];
+i7 = find([OUT.J] == 7, 1);
+fprintf('\n%8s %10s %10s %10s %10s\n', 'tD', 'resolved', 'multirate', 'single', 'shells J=7');
+for k = 1:numel(tq)
+  fprintf('%8g %10.4f %10.4f %10.4f %10.4f\n', tq(k), interp1(tD, rho, tq(k)), ...
+          interp1(tD, O.rhoM, tq(k)), interp1(tD, O.rhoS, tq(k)), interp1(tD, OUT(i7).fit, tq(k)));
 end
-
-% the rate to hand to the field solver, per block time scale
-fprintf('\n=== THE RATE FOR THE FIELD SOLVER ===\n');
-for J = [3 7 15]
-  i = find([OUT.J]==J & [OUT.Lb]==5, 1);
-  fprintf('J = %2d : a_s = %.4f per block time scale (my earlier construction assumed %d)\n', ...
-          J, OUT(i).aS, J^2);
-end
-fprintf('the earlier construction was too fast by a factor of %.1f at J = 7, because it\n', ...
-        49/OUT(find([OUT.J]==7 & [OUT.Lb]==5,1)).aS);
-fprintf('assumed the block drains within the resolved run, which reaches only R = %.4f\n', res(2).R(end));
-
-save('-v7','results/res_minc_shells_fit.mat','OUT');
+save('-v7','results/res_minc_shells_fit.mat','OUT','n');
 fprintf('\nSaved: res_minc_shells_fit.mat\n');
 end
 
-function [aSbest, R2, fitBest] = fitShells(s, rho, J)
+function [aBest, fitBest] = fitShells(tD, rho, J)
 % one-parameter least squares on the dimensionless inter-shell rate
-cand = logspace(-2, 3, 600);
-best = inf; aSbest = cand(1); fitBest = [];
+cand = logspace(-2, 4, 721);
+best = inf; aBest = cand(1); fitBest = [];
 for i = 1:numel(cand)
-  y = shellUptake(cand(i), J, s);
+  y = shellUptake(cand(i), J, tD);
   e = sum((y - rho).^2);
-  if e < best, best = e; aSbest = cand(i); fitBest = y; end
+  if e < best, best = e; aBest = cand(i); fitBest = y; end
 end
-R2 = 1 - best/sum((rho-mean(rho)).^2);
 end
 
-function Sm = shellUptake(aS, J, s)
-% nested shells driven by a unit step in the fracture saturation, from zero
+function Sm = shellUptake(aS, J, tD)
+% nested shells driven by a unit step in the fracture saturation, integrated
+% exactly through the eigen-decomposition of the chain
 b = ones(J,1)/J;
-g = [2*aS; aS*ones(J-1,1)];
-m = zeros(J,1); Sm = zeros(numel(s),1);
-for n = 2:numel(s)
-  ds = s(n)-s(n-1);
-  % implicit tridiagonal step for stability at any ds
-  A = zeros(J,J); r = zeros(J,1);
-  for k = 1:J
-    A(k,k) = b(k)/ds + g(k);
-    r(k) = b(k)/ds*m(k);
-    if k == 1
-      r(k) = r(k) + g(1)*1;                 % the fracture is at saturation one
-    else
-      A(k,k-1) = -g(k);
-    end
-    if k < J
-      A(k,k) = A(k,k) + g(k+1);
-      A(k,k+1) = -g(k+1);
-    end
+g = [2*aS; aS*ones(J-1,1)];                      % g(1): fracture to shell 1
+A = zeros(J,J); r = zeros(J,1);
+for k = 1:J
+  A(k,k) = -g(k)/b(k);
+  if k == 1, r(k) = g(1)/b(1); else, A(k,k-1) = g(k)/b(k); end
+  if k < J
+    A(k,k) = A(k,k) - g(k+1)/b(k);
+    A(k,k+1) = g(k+1)/b(k);
   end
-  m = A\r;
+end
+% dm/dt = A m + r, m(0) = 0, steady state m = 1
+[V, D] = eig(A); lam = diag(D);
+c0 = V\(-ones(J,1));                             % m(t) = 1 + V exp(lam t) c0
+Sm = zeros(numel(tD),1);
+for n = 1:numel(tD)
+  m = 1 + real(V*(exp(lam*tD(n)).*c0));
   Sm(n) = b.'*m;
 end
 end

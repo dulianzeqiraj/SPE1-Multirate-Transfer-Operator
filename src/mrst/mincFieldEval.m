@@ -3,150 +3,150 @@ function out = mincFieldEval(P)
 % Geology and Mining, Polytechnic University of Tirana.
 % Contact: dulian.zeqiraj@fgjm.edu.al
 %
-%MINCFIELDEVAL  One field-scale MINC forward evaluation, as a function of the
-%   fracture statistics. This is run_minc_field.m turned into a callable map
+%MINCFIELDEVAL  One sector-scale forward run of the sequential two-continuum
+%   solver, as a function of the fracture statistics:
 %
 %       (fracture spacing, initial aperture, normal stiffness, effective
 %        stress, compaction modulus)  ->  (recovery, breakthrough)
 %
-%   so that the uncertainty in the fracture statistics can be propagated to a
-%   field-scale quantity of interest, which is what Reviewer 3 asks for when
-%   asking how the tensor coordinates connect to the reported recovery, and
-%   what Reviewer 2 asks for in major comment (b).
+%   Fracture flow is incompressible two-phase flow on the MRST grid: implicit
+%   pressure, explicit upwind saturation with sub-steps under a Courant limit.
+%   The matrix is J continua exchanging water for oil with the fracture.
 %
-%   The physics chain is the one already used in the article:
-%     spacing L      -> block capillary time scale, so the learned spectrum
-%                       (dimensionless) is mapped to physical rates;
-%     aperture b0,
-%     stiffness Kni  -> Barton-Bandis normal closure at the given effective
-%                       stress, then the cubic law for fracture permeability;
-%     compaction gc  -> stress modulation of the relaxation rates.
+%   TRANSFER SCHEME. The second revision replaces the explicit transfer update
+%   of the first by the step-eliminated implicit one, which is what Section 2.3
+%   and Appendix A of the article describe. Within a sub-step dt, after the
+%   advection has produced S_adv, the fracture saturation and the J memory
+%   states of a cell solve
 %
-%   The block time scale is CALIBRATED from the resolved imbibition runs
-%   rather than assumed: run_imb_truth advances a block of size Lb for
-%   nstep*dt = 60*0.5*(Lb/2)^2 days = 7.5*Lb^2 days, and the spectrum stored
-%   in res_fit.mat is expressed in time normalized by exactly that duration.
-%   Hence  t_c(L) = TC_COEF * L^2  days  with TC_COEF = 7.5, and the physical
-%   rates are alpha_norm / t_c(L).
+%       pv (S - S_adv)     = - dt phi_m V sum_k b_k sigma_k (S - m_k^n),
+%       m_k^{n+1}          = (m_k^n + dt alpha_k S) / (1 + dt alpha_k),
+%       sigma_k            = alpha_k / (1 + dt alpha_k),
+%
+%   in closed form. The water that leaves the fracture is the water that enters
+%   the matrix, to round-off, the update is a convex combination, so no
+%   saturation is ever clipped, and it is stable for any dt. The explicit
+%   update of the first revision is kept as scheme = 'explicit' so that the
+%   difference can be measured (run_mass_balance.m): it evaluated the sink with
+%   the old fracture saturation and the matrix gain with the new one, and it
+%   clipped saturations to [0, 1].
+%
+%   TIME SCALE. The spectrum of res_fit.mat is expressed in the capillary time
+%   of the block, t_c(L) = phi (Seq - Swc) sqrt(mu_w mu_o) (L/2)^2 / (k Pe) = tcCoef * L^2,
+%   with tcCoef in days per m^2 computed for the sector rock by run_imb_truth.
+%   The physical rates are kappa * alpha * exp(-gc*sigEff) / t_c(L).
 %
 %   Fields of P, all optional, defaults in brackets:
-%     L        fracture spacing [m]                                 [2.3094]
+%     L        fracture spacing [m]                                 [3]
 %     b0       initial aperture [um]                                [200]
 %     Kni      initial normal stiffness [MPa/um]                    [0.08]
 %     vmRatio  maximum closure as a fraction of b0                  [0.75]
 %     sigEff   effective normal stress [MPa]                        [0]
 %     gc       matrix compaction modulus [1/MPa]                    [0.03]
+%     kappa    calibration factor on the rates                      [1]
+%     tauDays  if set, the effective block time in days, overriding
+%              L, sigEff, gc and kappa in the rates                 []
+%     phifEff  if set, the fracture porosity actually used,
+%              overriding the closure                               []
 %     nx,ny    areal cells                                          [21 21]
 %     Lx,Ly    areal extent [m]                                     [210 210]
 %     H        thickness [m]                                        [1]
 %     kf0      fracture permeability at zero stress [mD]            [400]
-%     phif     fracture porosity                                    [0.02]
+%     phif     fracture porosity at zero stress                     [0.02]
 %     phim     matrix porosity                                      [0.12]
-%     Qinj     injection rate [m3/day]                              [180]
-%     Tout     horizon [days], or PVI to set it from pore volume    [120]
-%     PVI      if set, overrides Tout with PVI pore volumes injected  []
+%     Qinj     injection rate [m3/day]                              [20]
+%     Tout     horizon [days]                                       [1080]
+%     PVI      if set, the horizon in pore volumes injected         []
+%     pvRef    pore volume that PVI refers to: 'current' (at the
+%              given stress) or 'zero' (at zero stress)             ['current']
 %     nout     output steps                                         [60]
-%     mode     'multirate' or 'singlerate'                    ['multirate']
+%     mode     'multirate', 'singlerate', 'shells', 'notransfer'    ['multirate']
+%     scheme   'implicit' or 'explicit' (first revision)            ['implicit']
+%     cfl      Courant number of the transport sub-step             [0.9]
+%     dSp      the pressure is solved again when a fracture saturation
+%              has moved by more than dSp since the last solve; 0
+%              solves it at every sub-step                          [0.002]
+%     forcing  'target': the modes relax to the fracture saturation, the
+%              convolution of the segregated fracture; 'supply': the modes
+%              relax to capillary equilibrium at rates scaled by a factor f
+%              that is one wherever the fracture holds water, the limit of
+%              a dispersed fracture flow with no capillary pressure; f fades
+%              smoothly to zero below s0, f = 3x^2 - 2x^3 with
+%              x = min(s_f/s0, 1). Parallel modes only.             ['target']
+%     s0       normalized fracture saturation below which the supply
+%              forcing fades                                        [0.1]
 %     quiet    suppress printing                                    [true]
 %
-%   The default L is sqrt(40/7.5) = 2.3094 m, the spacing whose capillary time
-%   scale is the 40 days hard-coded in run_minc_field, so that the defaults
-%   reproduce the published run exactly. That the published MINC deployment
-%   implicitly assumes a 2.31 m block is itself worth stating in the article.
+%   With the defaults, 3.5 pore volumes are injected in about three years.
 
-TC_COEF = 7.5;                                   % days per m^2, from run_imb_truth
-
-d = struct('L',sqrt(40/TC_COEF),'b0',200,'Kni',0.08,'vmRatio',0.75,'sigEff',0, ...
-           'gc',0.03,'nx',21,'ny',21,'Lx',210,'Ly',210,'H',1,'kf0',400, ...
-           'phif',0.02,'phim',0.12,'Qinj',180,'Tout',120,'PVI',[], ...
-           'nout',60,'mode','multirate','quiet',true,'maxSub',200000,'J',7,'asRate',[]);
+d = struct('L',3,'b0',200,'Kni',0.08,'vmRatio',0.75,'sigEff',0, ...
+           'gc',0.03,'kappa',1,'tauDays',[],'phifEff',[], ...
+           'nx',21,'ny',21,'Lx',210,'Ly',210,'H',1,'kf0',400, ...
+           'phif',0.02,'phim',0.12,'Qinj',20,'Tout',1080,'PVI',[],'pvRef','current', ...
+           'nout',60,'mode','multirate','scheme','implicit','cfl',0.9,'dSp',0.002, ...
+           'quiet',true,'maxSub',[],'J',7,'asRate',[],'forcing','target','s0',0.1);
 if nargin < 1 || isempty(P), P = struct(); end
 f = fieldnames(d);
 for i = 1:numel(f)
   if ~isfield(P,f{i}) || isempty(P.(f{i})), P.(f{i}) = d.(f{i}); end
 end
+explicitScheme = strcmpi(P.scheme,'explicit');
+supply = strcmpi(P.forcing,'supply');
+if isempty(P.maxSub), P.maxSub = ceil(3e5*(P.nx*P.ny/441)); end
 
-% ---------------- spectrum, mapped to physical time by the spacing ----------------
-if isfield(P,'spec') && ~isempty(P.spec)
-  alN = P.spec.alN(:); bw = P.spec.b(:); abS = P.spec.ab;   % passed in, for parfor
+% ---------------- spectrum, mapped to physical time ----------------
+if isfield(P,'spec') && ~isempty(P.spec), spec = P.spec; else, spec = loadSpectrum(); end
+alN = spec.alN(:); bw = spec.b(:); abS = spec.ab;
+if isempty(P.tauDays)
+  tauEff = spec.tcCoef*P.L^2*day/(P.kappa*exp(-P.gc*P.sigEff));
 else
-  S = load('results/res_fit.mat'); O = S.O; st = O.store(2);
-  alN = O.alpha; c = st.c; keep = c > 1e-6;
-  alN = alN(keep); bw = c(keep)/sum(c(keep)); abS = st.ab;
+  tauEff = P.tauDays*day;
 end
-tauBlock = TC_COEF*P.L^2*day;                    % capillary time scale of the block
-hSig = exp(-P.gc*P.sigEff);                      % compaction modulation of the rates
 chain = false;
 switch lower(P.mode)
   case 'multirate'
-    al = alN*hSig/tauBlock; b = bw;            % learned spectrum, parallel continua
+    al = alN/tauEff; b = bw;                   % calibrated spectrum, parallel continua
   case 'singlerate'
-    al = abS*hSig/tauBlock; b = 1;             % single-rate (Kazemi) equivalent
+    al = abS/tauEff; b = 1;                    % best single rate on the same curve
   case 'notransfer'
     al = 0; b = 1;                             % fracture flow only, for the cost baseline
   case 'shells'
-    % TRUE MINC OF PRUESS AND NARASIMHAN (1985), nested sequential shells with
-    % volumes and conductances taken from the block geometry rather than from a
-    % learned spectrum. This is the physically derived baseline Reviewer 1 asks
-    % for, and it is also what section 5.2 of the article describes, whereas
-    % run_minc_field.m implements J PARALLEL continua all connected directly to
-    % the fracture.
-    %
-    % A slab block of half-width a = L/2 is divided into J shells of equal
-    % thickness d = a/J, so the volume fractions are 1/J. The matrix capillary
-    % diffusivity follows from the resolved imbibition time scale, D = a^2/t_c,
-    % so the inter-shell rate is D/d^2 = J^2/t_c and the fracture-to-first-shell
-    % rate is twice that, the half-cell distance of a finite-volume face.
+    % Nested shells after Pruess and Narasimhan (1985): a slab of half-width
+    % L/2 in J shells of equal thickness, only the first exchanging with the
+    % fracture. The inter-shell rate is calibrated on the same resolved
+    % imbibition curve as the spectrum (fit_minc_shells).
     J = P.J;
     b = ones(J,1)/J;
-    % The inter-shell rate is CALIBRATED on the same resolved imbibition curve
-    % that the learned spectrum is fitted to (fit_minc_shells), not assumed from
-    % D = a^2/t_c: the resolved run reaches only R = 0.473 within t_c, so that
-    % assumption runs the chain 7.4 times too fast at J = 7.
     if isempty(P.asRate)
-      switch J
-        case 3,  aR = 2.9565;
-        case 7,  aR = 6.6278;
-        case 15, aR = 14.0253;
-        otherwise
-          error('mincFieldEval: no calibrated rate for J = %d, pass asRate', J);
-      end
+      Sh = load('results/res_minc_shells_fit.mat'); i = find([Sh.OUT.J] == J, 1);
+      if isempty(i), error('mincFieldEval: no calibrated rate for J = %d, pass asRate', J); end
+      aR = Sh.OUT(i).aS;
     else
       aR = P.asRate;
     end
-    alphaS = aR*hSig/tauBlock;                  % [1/s]
-    al = alphaS*ones(J,1);
+    al = (aR/tauEff)*ones(J,1);
     chain = true;
   otherwise
     error('mincFieldEval: unknown mode %s', P.mode);
 end
 al = al(:); b = b(:); J = numel(al);
 if chain
-  gcond = [2*al(1); al(1:end-1)];               % g_0 to the fracture, then g_k
+  gcond = [2*al(1); al(1:end-1)];               % g_0 to the fracture, then between shells
+end
+if supply && (chain || explicitScheme)
+  error('mincFieldEval: the supply forcing is implemented for parallel modes and the implicit scheme');
 end
 
-% ---------------- Barton-Bandis closure -> fracture permeability ----------------
-% The maximum closure of the Barton-Bandis law cannot exceed the initial
-% aperture: a joint closes onto its own asperities, it does not invert. Holding
-% v_m at a fixed 150 um while the aperture is an uncertain input violates that
-% and drives the aperture to zero for the small apertures and soft joints of the
-% campaign, which collapses the fracture pore volume and with it the explicit
-% transport step, so a single evaluation never terminates. v_m is therefore a
-% FRACTION of the initial aperture, and 0.75 reproduces the published pair
-% (b0 = 200 um, v_m = 150 um) exactly while keeping b(sigma') >= 0.25 b0.
+% ---------------- Barton-Bandis closure -> fracture permeability, porosity ----------------
+% The maximum closure is a fraction of the initial aperture, 0.75 reproducing
+% the pair (b0 = 200 um, v_m = 150 um). The fracture porosity closes in the
+% ratio of the aperture, phi_f = phi_f0 b/b0.
 vm  = P.vmRatio*P.b0;                            % maximum closure [um]
 dv  = P.sigEff/(P.Kni + P.sigEff/vm);            % normal closure [um]
 bap = P.b0 - dv;                                 % current aperture [um]
 kfR = (bap/P.b0)^3;                              % cubic law ratio
 kf  = P.kf0*kfR*milli*darcy;
-% The closing fracture also loses pore volume. For a fracture set of spacing L
-% the fracture porosity is proportional to the aperture, so it closes in the
-% same ratio, phi_f(sigma') = phi_f0 * b(sigma')/b0. This is the channel through
-% which the aperture and the normal stiffness reach the field response at all:
-% under rate control a uniform permeability multiplier leaves the flux field
-% unchanged, so the cubic law alone cannot move the recovery. At zero effective
-% stress the ratio is one and the published configuration is recovered exactly.
-phifS = P.phif*(bap/P.b0);
+if isempty(P.phifEff), phifS = P.phif*(bap/P.b0); else, phifS = P.phifEff; end
 
 % ---------------- grid, rock, fluid ----------------
 G = computeGeometry(cartGrid([P.nx P.ny 1],[P.Lx P.Ly P.H]*meter));
@@ -159,29 +159,25 @@ krw = @(s) max((min((s-Swc)/(1-Swc-Sor),1)),0).^2;
 kro = @(s) (1-max(min((s-Swc)/(1-Swc-Sor),1),0)).^2;
 lamW = @(s) krw(s)/muW; lamO = @(s) kro(s)/muO; lamt = @(s) lamW(s)+lamO(s);
 fw = @(s) lamW(s)./lamt(s);
-pv = poreVolume(G,rock); phim = P.phim*G.cells.volumes;
+sg = linspace(Swc,1-Sor,4001); dfwMax = max(diff(fw(sg))./diff(sg));   % fastest wave
+pv = poreVolume(G,rock); phimV = P.phim*G.cells.volumes;
 iInj = 1; iProd = P.nx*P.ny;
 Qinj = P.Qinj*meter^3/day;
-OOIP = sum(pv)*(1-Swc) + sum(phim)*(1-Swc);
-PVtot = sum(pv) + sum(phim);
+PVtot  = sum(pv) + sum(phimV);
+PVzero = sum(P.phif*G.cells.volumes) + sum(phimV);
+OOIP = PVtot*(1-Swc);
 if ~isempty(P.PVI)
-  Tout = P.PVI*PVtot/Qinj;                       % horizon from pore volumes injected
+  if strcmpi(P.pvRef,'zero'), Tout = P.PVI*PVzero/Qinj; else, Tout = P.PVI*PVtot/Qinj; end
 else
   Tout = P.Tout*day;
 end
 
-% ---------------- sequential pressure, explicit transport + MINC transfer ----------------
+% ---------------- sequential pressure, explicit transport, transfer ----------------
 Sf = Swc*ones(G.cells.num,1); m = Swc*ones(G.cells.num,J);
 a1 = Nn(:,1); a2 = Nn(:,2); nc = G.cells.num;
 
-% The pressure system of run_minc_field is A with row iProd replaced by the
-% identity and q(iProd) = 0, so p(iProd) = 0 and the equations of its
-% neighbours see that zero. Eliminating that row AND column instead leaves an
-% SPD system on the remaining cells with the identical solution, which a
-% Cholesky factor solves about seven times faster than the generic LU the
-% unsymmetric form forces. Verified against the published run to 1e-6 in
-% recovery and to 1e-14 in the pressure field. The index pattern is fixed, so
-% it is built once here rather than inside the sub-step loop.
+% Pressure: the producer cell is held at p = 0. Eliminating its row and column
+% leaves a symmetric positive definite system, solved by a Cholesky factor.
 freeC = [1:iProd-1, iProd+1:nc];
 nfree = numel(freeC);
 mapC = zeros(nc,1); mapC(freeC) = 1:nfree;
@@ -190,8 +186,11 @@ kRed = (iAll ~= iProd) & (jAll ~= iProd);
 iRed = mapC(iAll(kRed)); jRed = mapC(jAll(kRed));
 qFull = zeros(nc,1); qFull(iInj) = Qinj; qRed = qFull(freeC);
 nout = P.nout; dtout = Tout/nout;
-t = zeros(nout,1); qO = zeros(nout,1); qW = zeros(nout,1); rec = zeros(nout,1); cumO = 0;
-nsub = 0;
+t = zeros(nout,1); qO = zeros(nout,1); qW = zeros(nout,1); rec = zeros(nout,1);
+cumO = 0; cumOtrue = 0; cumWin = 0; cumWout = 0; nclip = 0; nsub = 0; npres = 0;
+needP = true; Sref = Sf;
+W0 = sum(pv.*Sf) + sum(phimV.*(m*b));
+src = zeros(nc,1); src(iInj) = Qinj;
 for no = 1:nout
   tgt = no*dtout; tcur = (no-1)*dtout;
   while tcur < tgt - 1
@@ -199,53 +198,96 @@ for no = 1:nout
     if nsub > P.maxSub
       error(['mincFieldEval: over %d transport sub-steps. mode %s, J %d, L %.3g m, ', ...
              'b0 %.3g um, Kni %.3g MPa/um, sigma %.3g MPa, aperture %.4g um, ', ...
-             'phi_f %.4g, shell rate %.4g per day. A parameter set this stiff in the ', ...
-             'explicit step is reported, not waited for.'], ...
-            P.maxSub, P.mode, J, P.L, P.b0, P.Kni, P.sigEff, bap, phifS, al(1)*86400);
+             'phi_f %.4g. A parameter set this stiff is reported, not waited for.'], ...
+            P.maxSub, P.mode, J, P.L, P.b0, P.Kni, P.sigEff, bap, phifS);
     end
-    lamFace = 0.5*(lamt(Sf(a1))+lamt(Sf(a2))); Tm = Tin.*lamFace;
-    vAll = [Tm;Tm;-Tm;-Tm];
-    Ar = sparse(iRed, jRed, vAll(kRed), nfree, nfree);
-    Rc = chol(Ar); pr = Rc\(Rc.'\qRed);
-    p = zeros(nc,1); p(freeC) = pr;
-    vf = Tm.*(p(a1)-p(a2));
-    outflux = accumarray(a1,max(vf,0),[nc 1]) + accumarray(a2,max(-vf,0),[nc 1]);
-    dtc = 0.4*min(pv./(outflux+1e-30));
-    if chain
-      % the explicit shell chain has its own stability limit
-      gup = gcond; gdn = [gcond(2:end); 0];
-      dtc = min(dtc, 0.4*min(b./(gup+gdn)));
-    end
-    dtc = min(dtc, tgt-tcur);
-    pos = vf>=0; uc = a1.*pos + a2.*(~pos); Fw = vf.*fw(Sf(uc));
-    divW = accumarray(a1,Fw,[nc 1]) - accumarray(a2,Fw,[nc 1]);
-    src = zeros(nc,1); src(iInj) = Qinj; prd = zeros(nc,1); prd(iProd) = Qinj*fw(Sf(iProd));
-    if chain
-      % nested shells: only the first shell sees the fracture
-      trans = phim.*(gcond(1)*(Sf - m(:,1)));
-    else
-      trans = phim.*sum((b(:).').*(al(:).').*(Sf-m),2);
-    end
-    Sf = Sf - dtc./pv.*(divW - src + prd + trans); Sf = min(max(Sf,0),1);
-    if chain
-      mn = m;
-      for k = 1:J
-        up = (k==1).*(Sf) + (k>1).*m(:,max(k-1,1));
-        fin = gcond(k)*(up - m(:,k));
-        if k < J, fout = gcond(k+1)*(m(:,k) - m(:,k+1)); else, fout = 0; end
-        mn(:,k) = m(:,k) + dtc*(fin - fout)/b(k);
+    if needP
+      lamFace = 0.5*(lamt(Sf(a1))+lamt(Sf(a2))); Tm = Tin.*lamFace;
+      vAll = [Tm;Tm;-Tm;-Tm];
+      Ar = sparse(iRed, jRed, vAll(kRed), nfree, nfree);
+      Rc = chol(Ar); pr = Rc\(Rc.'\qRed);
+      p = zeros(nc,1); p(freeC) = pr;
+      vf = Tm.*(p(a1)-p(a2));
+      outflux = accumarray(a1,max(vf,0),[nc 1]) + accumarray(a2,max(-vf,0),[nc 1]);
+      if explicitScheme
+        dtBase = 0.4*min(pv./(outflux+1e-30));   % as in the first revision
+        if chain
+          gup = gcond; gdn = [gcond(2:end); 0];
+          dtBase = min(dtBase, 0.4*min(b./(gup+gdn)));
+        end
+      else
+        dtBase = P.cfl*min(pv./(dfwMax*outflux+1e-30));
       end
-      m = mn;
-    else
-      for k = 1:J, m(:,k) = m(:,k) + dtc*al(k)*(Sf-m(:,k)); end
+      pos = vf>=0; uc = a1.*pos + a2.*(~pos);
+      npres = npres + 1; Sref = Sf; needP = (P.dSp <= 0);
     end
-    m = min(max(m,0),1);
-    fprod = fw(Sf(iProd)); cumO = cumO + Qinj*(1-fprod)*dtc;
+    dtc = min(dtBase, tgt-tcur);
+    Fw = vf.*fw(Sf(uc));
+    divW = accumarray(a1,Fw,[nc 1]) - accumarray(a2,Fw,[nc 1]);
+    fprodOld = fw(Sf(iProd));
+    prd = zeros(nc,1); prd(iProd) = Qinj*fprodOld;
+    if explicitScheme
+      % ---- first revision: explicit sink, matrix gain with the new S, clipping
+      if chain
+        trans = phimV.*(gcond(1)*(Sf - m(:,1)));
+      else
+        trans = phimV.*sum((b(:).').*(al(:).').*(Sf-m),2);
+      end
+      Sf = Sf - dtc./pv.*(divW - src + prd + trans);
+      nclip = nclip + nnz(Sf < 0 | Sf > 1);
+      Sf = min(max(Sf,0),1);
+      if chain
+        mn = m;
+        for k = 1:J
+          up = (k==1).*(Sf) + (k>1).*m(:,max(k-1,1));
+          fin = gcond(k)*(up - m(:,k));
+          if k < J, fout = gcond(k+1)*(m(:,k) - m(:,k+1)); else, fout = 0; end
+          mn(:,k) = m(:,k) + dtc*(fin - fout)/b(k);
+        end
+        m = mn;
+      else
+        for k = 1:J, m(:,k) = m(:,k) + dtc*al(k)*(Sf-m(:,k)); end
+      end
+      nclip = nclip + nnz(m < 0 | m > 1);
+      m = min(max(m,0),1);
+      cumO = cumO + Qinj*(1-fw(Sf(iProd)))*dtc;  % accounting of the first revision
+    else
+      % ---- second revision: advection, then the implicit conservative transfer
+      Sadv = Sf - dtc./pv.*(divW - src + prd);
+      cc = dtc*phimV./pv;
+      if supply
+        % each mode relaxes to equilibrium, 1 - Sor, at a rate scaled by the
+        % water the fracture holds after the advection; the water drawn is
+        % limited to the water present, and what the fracture loses the matrix gains
+        sfn = min(max((Sadv - Swc)/(1 - Swc - Sor), 0), 1);
+        xS = min(sfn/P.s0, 1);
+        fS = xS.^2.*(3 - 2*xS);
+        dfa = dtc*(fS*al.');
+        mNew = (m + dfa*(1 - Sor))./(1 + dfa);
+        dW = (phimV./pv).*((mNew - m)*b);
+        lim = min(1, max(Sadv - Swc, 0)./max(dW, 1e-300));
+        m = m + lim.*(mNew - m);
+        Sf = Sadv - lim.*dW;
+      elseif chain
+        [Sf, m] = chainSolve(Sadv, m, cc, dtc, gcond, b);
+      else
+        sig = al./(1 + dtc*al);                  % J x 1
+        Sf = (Sadv + cc.*(m*(b.*sig)))./(1 + cc*sum(b.*sig));
+        m = (m + dtc*(Sf*al.'))./(1 + dtc*al.');
+      end
+      cumO = cumO + Qinj*(1-fprodOld)*dtc;
+    end
+    cumOtrue = cumOtrue + Qinj*(1-fprodOld)*dtc; % oil that the transport removed
+    cumWout = cumWout + Qinj*fprodOld*dtc;
+    cumWin = cumWin + Qinj*dtc;
     tcur = tcur + dtc;
+    if ~needP && max(abs(Sf - Sref)) > P.dSp, needP = true; end
   end
   fprod = fw(Sf(iProd)); qW(no) = Qinj*fprod; qO(no) = Qinj*(1-fprod);
   t(no) = tgt; rec(no) = cumO/OOIP;
 end
+W1 = sum(pv.*Sf) + sum(phimV.*(m*b));
+mbW = (W1 - W0) - (cumWin - cumWout);            % water created by the scheme [m3]
 wc = qW./(qW+qO+1e-12);
 ib = find(wc>0.1,1);
 bt = NaN; btPVI = NaN;
@@ -255,12 +297,47 @@ if ~isempty(ib)
 end
 
 out = struct('t',t,'qO',qO,'qW',qW,'wc',wc,'rec',rec,'recovery',rec(end), ...
-             'bt_days',bt,'bt_PVI',btPVI,'OOIP',OOIP,'PVtot',PVtot, ...
-             'PVI_end',Qinj*t(end)/PVtot,'nsub',nsub,'tauBlock_days',tauBlock/day, ...
-             'kf_ratio',kfR,'aperture_um',bap,'phif',phifS,'J',J,'Tout_days',Tout/day);
+             'bt_days',bt,'bt_PVI',btPVI,'OOIP',OOIP,'PVtot',PVtot,'PVzero',PVzero, ...
+             'PVI_end',Qinj*t(end)/PVtot,'nsub',nsub,'tauEff_days',tauEff/day, ...
+             'kf_ratio',kfR,'aperture_um',bap,'phif',phifS,'J',J,'Tout_days',Tout/day, ...
+             'cumO',cumO,'recTrue',cumOtrue/OOIP,'mbWater',mbW,'mbWaterRel',mbW/PVtot, ...
+             'nclip',nclip,'npres',npres,'omega',sum(pv)/PVtot,'Lambda',(PVtot/Qinj)/tauEff, ...
+             'SfMin',min(Sf),'SfMax',max(Sf),'mMin',min(m(:)),'mMax',max(m(:)));
 if ~P.quiet
-  fprintf(['%-11s L=%5.2f m b0=%5.1f um Kni=%5.3f sig=%5.2f MPa | kf/kf0=%.4f ', ...
-           'tc=%6.1f d | recovery=%.4f bt=%5.1f d (%.3f PVI)\n'], ...
-          P.mode, P.L, P.b0, P.Kni, P.sigEff, kfR, tauBlock/day, rec(end), bt, btPVI);
+  fprintf(['%-11s %-8s L=%5.2f m sig=%5.2f MPa | tau=%7.1f d omega=%.4f | ', ...
+           'recovery=%.5f bt=%5.2f d | water balance %.2e PV, clipped %d\n'], ...
+          P.mode, P.scheme, P.L, P.sigEff, tauEff/day, out.omega, rec(end), bt, ...
+          out.mbWaterRel, nclip);
 end
+end
+
+% ---------------------------------------------------------------- helpers
+function [S, m] = chainSolve(Sadv, m, cc, dt, g, b)
+% Implicit step of the nested-shell chain, one tridiagonal system per cell,
+% solved for all cells at once by the Thomas algorithm. Unknowns per cell are
+% (S, m_1, ..., m_J); g(1) couples the fracture to the first shell and g(k+1)
+% couples shell k to shell k+1.
+J = numel(b); nc = numel(Sadv);
+lo = zeros(1,J+1); up = zeros(1,J+1); di = ones(nc,J+1);
+rhs = [Sadv, m];
+di(:,1) = 1 + cc*g(1); upS = -cc*g(1);           % fracture row, cell dependent
+for k = 1:J
+  gin = g(k); if k < J, gout = g(k+1); else, gout = 0; end
+  lo(k+1) = -dt*gin/b(k);
+  up(k+1) = -dt*gout/b(k);
+  di(:,k+1) = 1 + dt*(gin+gout)/b(k);
+end
+% forward elimination
+cp = zeros(nc,J+1); dp = zeros(nc,J+1);
+cp(:,1) = upS./di(:,1); dp(:,1) = rhs(:,1)./di(:,1);
+for k = 2:J+1
+  den = di(:,k) - lo(k)*cp(:,k-1);
+  cp(:,k) = up(k)./den;
+  dp(:,k) = (rhs(:,k) - lo(k)*dp(:,k-1))./den;
+end
+z = zeros(nc,J+1); z(:,J+1) = dp(:,J+1);
+for k = J:-1:1
+  z(:,k) = dp(:,k) - cp(:,k).*z(:,k+1);
+end
+S = z(:,1); m = z(:,2:end);
 end

@@ -3,36 +3,35 @@ function run_all()
 % Geology and Mining, Polytechnic University of Tirana.
 % Contact: dulian.zeqiraj@fgjm.edu.al
 %
-%RUN_ALL  Reproduce every result and figure of the SPE-1 article, revised version.
+%RUN_ALL  Reproduce every result and figure of the article, second revision.
 %
 %   Runs the pipeline in dependency order and writes .mat results to results/
 %   and 600 dpi figures to figures/, relative to the package root. MRST is
-%   required for the src/mrst stages (see mrst_root.m). The 315-run field
-%   campaign of run_field_uq3 takes about 1.8 hours on four parallel workers;
-%   the other stages are shorter.
+%   needed for most stages (see mrst_root.m). The whole pipeline takes several
+%   hours; the stages can be run on their own in the order
+%   below, and the stored results in results/ are those of the article.
 
 setup;
 t0 = tic;
-stage = @(k, name) fprintf('\n===== %2d/19  %s =====\n', k, name);
-stage(1,  'Resolved single-block imbibition');                 run_imb_truth;
-stage(2,  'Multirate spectrum by nonnegative least squares');  fit_operators;
-stage(3,  'Nested-shell MINC calibrated on the same curve');   fit_minc_shells;
-stage(4,  'Kazemi dual-porosity baseline');                    run_dp_baseline;
-stage(5,  '3D black-oil forecast spread');                     run_field3d;
-stage(6,  'MINC field deployment, 60 output steps');           run_minc_field;
-stage(7,  'MINC field deployment, 600 output steps');          run_minc_fine;
-stage(8,  'Nested shells at field scale, and the cost');       run_minc_baselines;
-stage(9,  'Stress-dependent operator');                        run_stress_transfer;
-stage(10, 'Stress and memory axes, compaction modulus');       run_stress_axes;
-stage(11, 'Lumped depletion model of Appendix B');             run_fixedstress;
-stage(12, 'Fixed-stress split: convergence study');            run_fixedstress_poro(1);
-stage(13, 'Fixed-stress split: consolidation at 30 MPa');      run_fixedstress_poro(30);
-stage(14, 'Dependence on Kni*b0 only');                        check_product_reduction;
-stage(15, 'Field campaign: 315 grid runs, 250 Monte Carlo');   run_field_uq3('all');
-stage(16, 'Six spacing priors through the surrogate');         run_uq_priors3;
-stage(17, 'Resolved discrete-fracture reference');             run_dfm_reference; run_dfm_oos;
-stage(18, 'Fully implicit AD deployment and its gap');         run_ad_memory_validation; run_ad_gap;
-stage(19, 'Figures 1 to 7 (600 dpi)');
-figureWorkflow; figuresStress; figuresFS; figuresUQ3; figuresField3D; figuresMINC; figuresDFM;
+stage = @(k, name) fprintf('\n===== %2d/17  %s =====\n', k, name);
+stage(1,  'Resolved imbibition of one block, to equilibrium');   run_imb_truth;
+stage(2,  'Multirate spectrum and single rate');                 fit_operators;
+stage(3,  'Nested shells calibrated on the same curve');         fit_minc_shells;
+stage(4,  'Validation: resolved cases outside the calibration'); run_validation_suite('all');
+stage(5,  'The two forcings against the resolved cases');        score_forcing('all');
+stage(6,  'Kazemi closure and nested shells on the same cases'); score_kazemi;
+stage(7,  'Water balance of the sequential transfer step');      run_mass_balance;
+stage(8,  'Sequential solver: grid and time step');              run_seq_convergence(84);
+stage(9,  'Slab sector: closures, prescribed stress, cost');     run_slab_cases('all');
+stage(10, 'Fully implicit model on the slab');                   run_fi_slab('all');
+stage(11, 'Three-dimensional sector, target form and Kazemi');   run_sector3d('all');
+stage(12, 'Sectors with the kernel in the supply form');         run_supply_cases('all');
+stage(13, 'Coupled depletion');                                  run_sector_coupled('all'); run_sector_coupled('supply');
+stage(14, 'Response surfaces in two groups');                    run_uq_surface('all'); run_uq_surface('supply');
+stage(15, 'Recovery distributions');                             run_uq_analysis;
+stage(16, 'Tensor train against grid interpolation (stored campaign of the first revision)'); compare_tt_interp_r1;
+stage(17, 'Figures 1 to 8 (600 dpi)');
+figureWorkflow; figuresCalibration; figuresValidation; figuresVerification;
+figuresSlab; figuresSector3D; figuresCoupled; figuresUQ;
 fprintf('\nAll results and figures reproduced in %.1f minutes.\n', toc(t0)/60);
 end
